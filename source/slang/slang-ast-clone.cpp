@@ -119,6 +119,48 @@ void ASTCloner::cloneNodeFields(NodeBase* dst, NodeBase* src)
         dstStaticMemberExpr->baseExpression = cloneExpr(srcStaticMemberExpr->baseExpression);
         dstStaticMemberExpr->memberOperatorLoc = srcStaticMemberExpr->memberOperatorLoc;
     }
+
+    // More parser-populated fields that FIDDLE does not reflect. A clone that skips them
+    // cannot be re-checked, because name lookup needs the name and the scope: the parser's
+    // speculative generic-application disambiguation (`x < ...`) checks a clone of the base
+    // expression before its statement is checked.
+    if (auto srcDeclRefExpr = as<DeclRefExpr>(src))
+    {
+        auto dstDeclRefExpr = as<DeclRefExpr>(dst);
+        dstDeclRefExpr->name = srcDeclRefExpr->name;
+        dstDeclRefExpr->scope = srcDeclRefExpr->scope;
+        dstDeclRefExpr->originalExpr = srcDeclRefExpr->originalExpr;
+    }
+    if (auto srcMemberExpr = as<MemberExpr>(src))
+    {
+        as<MemberExpr>(dst)->memberOperatorLoc = srcMemberExpr->memberOperatorLoc;
+    }
+    if (auto srcAppExprBase = as<AppExprBase>(src))
+    {
+        auto dstAppExprBase = as<AppExprBase>(dst);
+        dstAppExprBase->originalFunctionExpr = srcAppExprBase->originalFunctionExpr;
+        dstAppExprBase->argumentDelimeterLocs = srcAppExprBase->argumentDelimeterLocs;
+    }
+    if (auto srcIndexExpr = as<IndexExpr>(src))
+    {
+        as<IndexExpr>(dst)->argumentDelimeterLocs = srcIndexExpr->argumentDelimeterLocs;
+    }
+    if (auto srcThisExpr = as<ThisExpr>(src))
+    {
+        as<ThisExpr>(dst)->scope = srcThisExpr->scope;
+    }
+    if (auto srcReturnValExpr = as<ReturnValExpr>(src))
+    {
+        as<ReturnValExpr>(dst)->scope = srcReturnValExpr->scope;
+    }
+    if (auto srcThisTypeExpr = as<ThisTypeExpr>(src))
+    {
+        as<ThisTypeExpr>(dst)->scope = srcThisTypeExpr->scope;
+    }
+    if (auto srcTreatAsDifferentiableExpr = as<TreatAsDifferentiableExpr>(src))
+    {
+        as<TreatAsDifferentiableExpr>(dst)->scope = srcTreatAsDifferentiableExpr->scope;
+    }
 }
 
 Decl* ASTCloner::cloneDecl(Decl* decl)
