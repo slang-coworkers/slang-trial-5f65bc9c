@@ -2,6 +2,7 @@
 
 #include "core/slang-semantic-version.h"
 #include "core/slang-string-util.h"
+#include "slang-ast-clone.h"
 #include "slang-ast-decl.h"
 #include "slang-check-impl.h"
 #include "slang-compiler.h"
@@ -2990,7 +2991,23 @@ static Expr* tryParseGenericApp(Parser* parser, Expr* base)
     {
         // If we have access to a semantic visitor, we can check the base
         // and see if it refers to a generic.
-        auto checkedBase = parser->semanticsVisitor->CheckTerm(base);
+        //
+        // The check is speculative: we only use its outcome to decide how to
+        // parse the `<`, and the winning parse is checked again once its
+        // statement is checked. So the check must neither report into the
+        // real diagnostic sink nor leave its state on the AST we keep:
+        // `CheckTerm` memoizes `checked` on the node it returns, and a
+        // failed lookup returns the checked node itself with an error type,
+        // so the later, real check would skip it and lowering would meet an
+        // unresolved name. Earlier declarators of a multi-declarator
+        // statement (`int j = ..., k = j < 2;`) are not in scope yet while
+        // the statement is still being parsed, so we classify a clone of
+        // the base under a temporary sink, and keep the original unless the
+        // clone check settled the parse.
+        ASTCloner cloner(parser->astBuilder, parser->semanticsVisitor);
+        DiagnosticSink tempSink(parser->sink->getSourceManager(), nullptr, parser->sink);
+        SemanticsVisitor tempVisitor(parser->semanticsVisitor->withSink(&tempSink));
+        auto checkedBase = tempVisitor.CheckTerm(cloner.cloneExpr(base));
         if (auto declRefExpr = as<DeclRefExpr>(checkedBase))
         {
             if (declRefExpr->declRef.is<GenericDecl>())
@@ -3041,10 +3058,13 @@ static Expr* tryParseGenericApp(Parser* parser, Expr* base)
         // Checking a `MemberExpr` stores its dereferenced or opened base back into the node,
         // so checking the unchecked node again can apply `->` to a non-pointer (`p->y` with
         // `float2* p` would report that `vector<float,2>` cannot be dereferenced). We reuse the
-        // checked node once the kind is decided: `Generic` is only set for a `DeclRefExpr` or
+        // checked clone once the kind is decided: `Generic` is only set for a `DeclRefExpr` or
         // `OverloadedExpr`, which `AddGenericOverloadCandidates` accepts, while an `Unknown`
         // node may be a `LetExpr` that it rejects, as in `h.o.get<4>()` with an interface `o`.
-        if (as<MemberExpr>(base) && baseKind != BaseGenericKind::Unknown)
+        // A failed check leaves an error-typed result; reusing it would put an unresolved
+        // node into the tree, so only a successfully checked clone replaces the original.
+        if (as<MemberExpr>(base) && baseKind != BaseGenericKind::Unknown &&
+            !tempVisitor.IsErrorExpr(checkedBase))
         {
             base = checkedBase;
         }
